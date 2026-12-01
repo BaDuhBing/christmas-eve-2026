@@ -128,7 +128,7 @@
     const address = ev('address');
     const map = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(address);
     render([
-      el('h1', { text: 'Christmas Eve at ' + (ev('hosts') || 'our house') }),
+      el('h1', { text: ev('hosts') ? 'Christmas Eve at ' + ev('hosts') + "'s" : 'Christmas Eve' }),
       el('div', { class: 'card' }, [
         el('ul', { class: 'details' }, [
           el('li', null, [el('strong', { text: 'When' }), ev('date')]),
