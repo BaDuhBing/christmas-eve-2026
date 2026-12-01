@@ -138,7 +138,7 @@
         ]),
         el('p', { class: 'muted', text: "Let us know who's coming and what you'd like to bring. It takes about two minutes." })
       ]),
-      el('button', { class: 'btn-primary', text: 'Tap to start', onclick: function () { who(); } }),
+      el('button', { class: 'btn-primary', text: 'Tap to start', onclick: function () { if (window.Music) window.Music.start(); who(); } }),
       el('div', { class: 'center', style: 'margin-top:12px' }, [fallbackLine()])
     ], 'house');
   }
@@ -180,7 +180,7 @@
       ]));
     }
     nodes.push(el('div', { class: 'card' }, [el('h2', { text: 'Who are you?' }), search, grid, addSelf]));
-    render(nodes, 'room');
+    render(nodes, 'entry');
   }
 
   function pick(name) {
@@ -236,22 +236,47 @@
         const note = !S.touched[g.name] && g.rsvp ? 'Already said ' + g.rsvp.toLowerCase() : '';
         return ynRow(g.name, g.type, note);
       });
-      S.newGuests.filter(function (n) { return key(n.name) !== key(S.me); }).forEach(function (n) {
-        rows.push(ynRow(n.name, n.type, 'Adding to the list'));
-      });
       othersList.replaceChildren.apply(othersList, rows);
     }
     fillOthers();
 
-    const addName = el('input', { type: 'text', placeholder: 'Name', maxlength: '40' });
+    // "I'm bringing someone": people not on the list yet
+    const plusList = el('div');
+    function fillPlus() {
+      plusList.replaceChildren.apply(plusList, S.newGuests
+        .filter(function (n) { return key(n.name) !== key(S.me); })
+        .map(function (n) {
+          const row = ynRow(n.name, n.type, 'Coming with you');
+          row.appendChild(el('button', { class: 'btn-link', text: 'Remove', 'aria-label': 'Remove ' + n.name, onclick: function () {
+            S.newGuests = S.newGuests.filter(function (x) { return x !== n; });
+            delete S.answers[n.name]; delete S.touched[n.name];
+            fillPlus(); refreshArrival();
+          } }));
+          return row;
+        }));
+    }
+    fillPlus();
+
+    const addName = el('input', { type: 'text', placeholder: 'Their name', maxlength: '40', 'aria-label': 'Name of the person you are bringing' });
     const addType = el('select', { 'aria-label': 'Adult or kid' }, [el('option', { value: 'Adult', text: 'Adult' }), el('option', { value: 'Kid', text: 'Kid' })]);
-    const addBtn = el('button', { class: 'btn-secondary', text: 'Add', onclick: function () {
-      const n = clean(addName.value, 40);
-      if (!n || findGuest(n) || S.newGuests.some(function (x) { return key(x.name) === key(n); })) { addName.value = ''; return; }
-      S.newGuests.push({ name: n, type: addType.value });
-      S.answers[n] = 'Yes'; S.touched[n] = true;
-      addName.value = '';
-      fillOthers(); refreshArrival();
+    const addMsg = el('p', { class: 'muted small' });
+    const addForm = el('div', { style: 'display:none;margin-top:8px' }, [
+      addName,
+      el('div', { class: 'row', style: 'margin-top:8px' }, [addType, el('button', { class: 'btn-secondary shrink', text: 'Add', onclick: function () {
+        const n = clean(addName.value, 40);
+        addMsg.textContent = '';
+        if (!n) return;
+        if (findGuest(n)) { addMsg.textContent = n + ' is already on the list. Answer for them under "Answering for anyone else?" below.'; return; }
+        if (S.newGuests.some(function (x) { return key(x.name) === key(n); })) { addName.value = ''; return; }
+        S.newGuests.push({ name: n, type: addType.value });
+        S.answers[n] = 'Yes'; S.touched[n] = true;
+        addName.value = ''; addType.value = 'Adult';
+        fillPlus(); refreshArrival();
+      } })]),
+      addMsg
+    ]);
+    const bringBtn = el('button', { class: 'btn-secondary', style: 'width:100%;margin-top:10px', text: "+ I'm bringing someone", onclick: function () {
+      addForm.style.display = ''; addName.focus();
     } });
 
     const arrival = el('select', { 'aria-label': 'Arrival time' }, [el('option', { value: '', text: 'Pick a time' })].concat(
@@ -275,6 +300,9 @@
         el('h2', { text: 'Hi, ' + S.me + '!' }),
         el('p', { text: 'Are you coming?' }),
         ynRow(S.me, meGuest ? meGuest.type : 'Adult', ''),
+        plusList,
+        bringBtn,
+        addForm,
         el('button', { class: 'btn-link', text: 'Not ' + S.me + '? Pick a different name', onclick: function () {
           S.me = ''; localStorage.removeItem(ME_KEY); who();
         } })
@@ -282,16 +310,11 @@
       el('div', { class: 'card' }, [
         el('h3', { text: 'Answering for anyone else?' }),
         el('p', { class: 'muted small', text: 'Tap Yes or No for anyone in your family. Leave the rest alone.' }),
-        el('details', { class: 'more' }, [el('summary', { text: 'Show everyone on the list' }), othersList]),
-        el('details', { class: 'more' }, [
-          el('summary', { text: 'Add someone not on the list' }),
-          el('div', { class: 'row', style: 'margin-top:6px' }, [addName, addType]),
-          el('div', { style: 'margin-top:8px' }, [addBtn])
-        ])
+        el('details', { class: 'more' }, [el('summary', { text: 'Show everyone on the list' }), othersList])
       ]),
       arrivalBox,
       el('div', { class: 'nav' }, [nextBtn])
-    ], 'room');
+    ], 'entry');
     refreshArrival();
   }
 
@@ -359,7 +382,7 @@
       el('button', { class: 'btn-link', text: 'Back', onclick: rsvp }),
       el('button', { class: 'btn-primary', text: 'Next: review', onclick: review })
     ]));
-    render(nodes, 'room');
+    render(nodes, 'kitchen');
   }
 
   function dishButton(d) {
@@ -429,7 +452,7 @@
         submitBtn
       ]),
       el('div', { class: 'center', style: 'margin-top:12px' }, [fallbackLine()])
-    ], 'room');
+    ], 'dining');
   }
 
   // Done
@@ -446,7 +469,7 @@
         el('p', { class: 'muted small', text: 'You can come back to this page any time to change your answers.' }),
         el('button', { class: 'btn-secondary', text: 'Change my answers', onclick: function () { loadMyAnswers(); rsvp(); } })
       ])
-    ], 'room');
+    ], 'family');
   }
 
   // ---------- Start ----------
