@@ -1,0 +1,7 @@
+# Family photo is a local drawing reference only. Never commit it.
+family-photo-2025-reference.jpg
+*.jpg
+*.jpeg
+*.heic
+.DS_Store
+Thumbs.db
