@@ -5,8 +5,11 @@
 
   const API = window.INVITE_CONFIG.apiUrl;
   const ME_KEY = 'xmas2026.me';
-  const ARRIVALS = ['Around 2:00 PM', 'Around 2:30 PM', 'Around 3:00 PM', 'Around 3:30 PM', 'Around 4:00 PM', 'Around 4:30 PM', 'Around 5:00 PM', 'Later in the evening', 'Not sure yet'];
+  const ARRIVAL_CHOICES = ['3:00 PM', '4:00 PM'];
+  const DEFAULT_ARRIVAL = '3:00 PM';
   const MAX_NEW_DISHES = 5;
+  // What to call one item in each menu section, for "+ Add a ..."
+  const SINGULAR = { beverages: 'beverage', appetizers: 'appetizer', 'main course': 'main dish', desserts: 'dessert', sides: 'side' };
 
   const app = document.getElementById('app');
 
@@ -15,7 +18,8 @@
     me: '',             // the person filling this out
     answers: {},        // name -> 'Yes' | 'No'
     touched: {},        // names whose answer was set on this visit
-    newGuests: [],      // [{ name, type }]
+    companions: [],     // names already on the list that this person is answering for
+    newGuests: [],      // [{ name, type }] not on the list yet
     arrival: '',
     claims: {},         // dishKey -> { category, item }
     newDishes: [],      // [{ category, item }]
@@ -48,6 +52,8 @@
   function clean(s, max) { return String(s || '').replace(/\s+/g, ' ').trim().slice(0, max); }
   function lowerFirst(s) { s = String(s || ''); return s.charAt(0).toLowerCase() + s.slice(1); }
   function ev(name) { return (S.data && S.data.event && S.data.event[name]) || ''; }
+  function singular(cat) { return SINGULAR[key(cat)] || 'dish'; }
+  function article(word) { return /^[aeiou]/i.test(word) ? 'an ' + word : 'a ' + word; }
 
   function render(nodes, scene) {
     app.replaceChildren.apply(app, nodes.filter(Boolean));
@@ -55,19 +61,44 @@
     window.scrollTo(0, 0);
   }
 
+  function startMusic() { if (window.Music) window.Music.start(); }
+
   function findGuest(name) {
     const k = key(name);
     return S.data.guests.find(function (g) { return key(g.name) === k; }) || null;
   }
 
-  function isMine(d) {
-    const me = key(S.me);
+  function ownerOf(d) { return d.claimedFor || d.claimedBy; }
+  function isMineFor(name, d) {
+    const me = key(name);
     return (d.claimedBy && key(d.claimedBy) === me) || (!d.claimedBy && d.claimedFor && key(d.claimedFor) === me);
+  }
+  function isMine(d) { return isMineFor(S.me, d); }
+
+  function categories() {
+    const cats = [];
+    S.data.menu.forEach(function (d) { if (cats.indexOf(d.category) === -1) cats.push(d.category); });
+    return cats;
+  }
+
+  // "15:30" -> "3:30 PM", and back
+  function to12h(hhmm) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm || '');
+    if (!m) return '';
+    let h = Number(m[1]); const ap = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return h + ':' + m[2] + ' ' + ap;
+  }
+  function to24h(label) {
+    const m = /(\d{1,2}):(\d{2})\s*(AM|PM)/i.exec(label || '');
+    if (!m) return '';
+    let h = Number(m[1]) % 12; if (/pm/i.test(m[3])) h += 12;
+    return (h < 10 ? '0' : '') + h + ':' + m[2];
   }
 
   // Load this person's saved answers from the server state.
   function loadMyAnswers() {
-    S.answers = {}; S.touched = {}; S.newGuests = []; S.claims = {}; S.newDishes = [];
+    S.answers = {}; S.touched = {}; S.companions = []; S.newGuests = []; S.claims = {}; S.newDishes = [];
     S.data.guests.forEach(function (g) { if (g.rsvp === 'Yes' || g.rsvp === 'No') S.answers[g.name] = g.rsvp; });
     const mine = findGuest(S.me);
     S.arrival = (mine && mine.arrival) || '';
@@ -127,8 +158,26 @@
   function welcome() {
     const address = ev('address');
     const map = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(address);
+    const saved = localStorage.getItem(ME_KEY);
+    const savedGuest = saved ? findGuest(saved) : null;
+
+    let back = null;
+    if (savedGuest) {
+      const mineDishes = S.data.menu.filter(function (d) { return isMineFor(savedGuest.name, d); }).map(function (d) { return d.item; });
+      const status = savedGuest.rsvp === 'Yes' ? "You said you're coming" + (savedGuest.arrival ? ', around ' + savedGuest.arrival : '') + '.'
+        : savedGuest.rsvp === 'No' ? "You said you can't make it." : "You haven't answered yet.";
+      back = el('div', { class: 'card welcome-back' }, [
+        el('h2', { text: 'Welcome back, ' + savedGuest.name + '!' }),
+        el('p', { text: status }),
+        savedGuest.rsvp === 'Yes' ? el('p', null, [el('strong', { text: "You're bringing: " }), mineDishes.length ? mineDishes.join(', ') : 'nothing picked yet']) : null,
+        el('button', { class: 'btn-primary', text: 'Change or add to my answers', onclick: function () { startMusic(); pick(savedGuest.name); } }),
+        el('button', { class: 'btn-link', text: 'Not ' + savedGuest.name + '?', onclick: function () { localStorage.removeItem(ME_KEY); S.me = ''; welcome(); } })
+      ]);
+    }
+
     render([
       el('h1', { text: ev('hosts') ? 'Christmas Eve at ' + ev('hosts') + "'s" : 'Christmas Eve' }),
+      back,
       el('div', { class: 'card' }, [
         el('ul', { class: 'details' }, [
           el('li', null, [el('strong', { text: 'When' }), ev('date')]),
@@ -136,11 +185,40 @@
           el('li', null, [el('strong', { text: 'Dinner' }), ev('dinner_time')]),
           el('li', null, [el('strong', { text: 'Where' }), el('a', { href: map, target: '_blank', rel: 'noopener', text: address })])
         ]),
-        el('p', { class: 'muted', text: "Let us know who's coming and what you'd like to bring. It takes about two minutes." })
+        savedGuest ? null : el('p', { class: 'muted', text: "Let us know who's coming and what you'd like to bring. It takes about two minutes." })
       ]),
-      el('button', { class: 'btn-primary', text: 'Tap to start', onclick: function () { if (window.Music) window.Music.start(); who(); } }),
+      savedGuest ? null : el('button', { class: 'btn-primary', text: 'Tap to start', onclick: function () { startMusic(); who(); } }),
+      el('button', { class: 'btn-secondary wide', text: "See what everyone's bringing", onclick: function () { startMusic(); menuView(welcome); } }),
       el('div', { class: 'center', style: 'margin-top:12px' }, [fallbackLine()])
     ], 'house');
+  }
+
+  // Everyone's food, read only
+  function menuView(backTo) {
+    const cats = categories();
+    const coming = S.data.guests.filter(function (g) { return g.rsvp === 'Yes'; }).length;
+    const card = el('div', { class: 'card' }, [
+      el('h2', { text: "What everyone's bringing" }),
+      el('p', { class: 'muted small', text: coming + (coming === 1 ? ' person has' : ' people have') + ' said yes so far.' })
+    ]);
+    cats.forEach(function (c) {
+      const dishes = S.data.menu.filter(function (d) { return d.category === c; });
+      card.appendChild(el('h3', { class: 'cat-title', text: c }));
+      card.appendChild(el('ul', { class: 'menu-list' }, dishes.map(function (d) {
+        const who = ownerOf(d);
+        return el('li', { class: who ? '' : 'open' }, [
+          el('span', { text: d.item }),
+          el('span', { class: 'who-brings', text: who || 'Still needed' })
+        ]);
+      })));
+    });
+    render([
+      card,
+      el('div', { class: 'nav' }, [
+        el('button', { class: 'btn-link', text: 'Back', onclick: function () { (backTo || welcome)(); } }),
+        el('button', { class: 'btn-primary', text: 'Pick something to bring', onclick: function () { if (S.me) { food(); } else who(); } })
+      ])
+    ], 'kitchen');
   }
 
   // Step 1a: pick your name
@@ -195,7 +273,7 @@
     rsvp();
   }
 
-  function ynRow(name, type, note) {
+  function ynRow(name, type, note, onRemove) {
     const yes = el('button', { text: 'Yes', 'aria-label': name + ' is coming' });
     const no = el('button', { text: 'No', 'aria-label': name + ' is not coming' });
     function paint() {
@@ -203,7 +281,7 @@
       no.className = S.answers[name] === 'No' ? 'on-no' : '';
     }
     function set(v) {
-      S.answers[name] = v; S.touched[name] = true; paint(); refreshArrival();
+      S.answers[name] = v; S.touched[name] = true; paint(); refreshRsvp();
     }
     yes.addEventListener('click', function () { set('Yes'); });
     no.addEventListener('click', function () { set('No'); });
@@ -214,83 +292,129 @@
         type === 'Kid' ? el('span', { class: 'tag', text: 'kid' }) : null,
         note ? el('span', { class: 'was', text: note }) : null
       ]),
-      el('div', { class: 'yn' }, [yes, no])
+      el('div', { class: 'yn' }, [yes, no]),
+      onRemove ? el('button', { class: 'remove-x', text: '×', 'aria-label': 'Remove ' + name, onclick: onRemove }) : null
     ]);
   }
 
   let arrivalBox = null;
   let nextBtn = null;
-  function refreshArrival() {
+  function refreshRsvp() {
     if (arrivalBox) arrivalBox.style.display = anyoneYes() ? '' : 'none';
     if (nextBtn) nextBtn.disabled = !S.answers[S.me];
   }
 
-  // Step 1b: RSVP for yourself and anyone else
+  // "I'm bringing someone": type to search the list, or add someone new
+  function companionPicker(onChange) {
+    const input = el('input', { type: 'text', placeholder: 'Start typing a name', autocomplete: 'off', maxlength: '40', 'aria-label': 'Who are you bringing?', role: 'combobox', 'aria-expanded': 'false' });
+    const list = el('div', { class: 'suggest', role: 'listbox' });
+    const wrap = el('div', { class: 'combo', style: 'display:none' }, [input, list]);
+
+    function close() { list.replaceChildren(); input.setAttribute('aria-expanded', 'false'); }
+    function addExisting(g) {
+      if (S.companions.indexOf(g.name) === -1) S.companions.push(g.name);
+      S.answers[g.name] = 'Yes'; S.touched[g.name] = true;
+      input.value = ''; close(); onChange();
+    }
+    function addNew(name, type) {
+      if (!S.newGuests.some(function (x) { return key(x.name) === key(name); })) S.newGuests.push({ name: name, type: type });
+      S.answers[name] = 'Yes'; S.touched[name] = true;
+      input.value = ''; close(); onChange();
+    }
+    function fill() {
+      const q = key(input.value);
+      const taken = {}; taken[key(S.me)] = true;
+      S.companions.forEach(function (n) { taken[key(n)] = true; });
+      S.newGuests.forEach(function (n) { taken[key(n.name)] = true; });
+      const matches = S.data.guests
+        .filter(function (g) { return !taken[key(g.name)] && (!q || key(g.name).indexOf(q) !== -1); })
+        .sort(function (a, b) {
+          const as = key(a.name).indexOf(q) === 0 ? 0 : 1, bs = key(b.name).indexOf(q) === 0 ? 0 : 1;
+          return as - bs || a.name.localeCompare(b.name);
+        })
+        .slice(0, 6);
+      const items = matches.map(function (g) {
+        return el('button', { class: 'suggest-item', role: 'option', onclick: function () { addExisting(g); } }, [
+          g.name, g.type === 'Kid' ? el('span', { class: 'tag', text: 'kid' }) : null,
+          g.rsvp ? el('span', { class: 'was', text: 'Said ' + g.rsvp.toLowerCase() }) : null
+        ]);
+      });
+      const typed = clean(input.value, 40);
+      const exact = typed && S.data.guests.some(function (g) { return key(g.name) === key(typed); });
+      if (typed && !exact) {
+        items.push(el('div', { class: 'suggest-new' }, [
+          el('span', { class: 'plus', text: '+' }),
+          el('span', { class: 'grow', text: 'Add "' + typed + '" (not on the list)' }),
+          el('button', { class: 'btn-secondary mini', text: 'Adult', onclick: function () { addNew(typed, 'Adult'); } }),
+          el('button', { class: 'btn-secondary mini', text: 'Kid', onclick: function () { addNew(typed, 'Kid'); } })
+        ]));
+      } else if (!typed) {
+        items.push(el('div', { class: 'suggest-hint', text: '+ Not on the list? Type their name to add them.' }));
+      }
+      list.replaceChildren.apply(list, items);
+      input.setAttribute('aria-expanded', 'true');
+    }
+    input.addEventListener('input', fill);
+    input.addEventListener('focus', fill);
+    return { wrap: wrap, open: function () { wrap.style.display = ''; input.focus(); fill(); } };
+  }
+
+  // Step 1b: RSVP for yourself and the people you're bringing
   function rsvp() {
     const meGuest = findGuest(S.me);
-    const others = S.data.guests.filter(function (g) { return key(g.name) !== key(S.me); });
+    if (!S.arrival) S.arrival = DEFAULT_ARRIVAL;
 
-    const othersList = el('div');
-    function fillOthers() {
-      const rows = others.map(function (g) {
-        const note = !S.touched[g.name] && g.rsvp ? 'Already said ' + g.rsvp.toLowerCase() : '';
-        return ynRow(g.name, g.type, note);
-      });
-      othersList.replaceChildren.apply(othersList, rows);
-    }
-    fillOthers();
-
-    // "I'm bringing someone": people not on the list yet
     const plusList = el('div');
     function fillPlus() {
-      plusList.replaceChildren.apply(plusList, S.newGuests
-        .filter(function (n) { return key(n.name) !== key(S.me); })
-        .map(function (n) {
-          const row = ynRow(n.name, n.type, 'Coming with you');
-          row.appendChild(el('button', { class: 'btn-link', text: 'Remove', 'aria-label': 'Remove ' + n.name, onclick: function () {
-            S.newGuests = S.newGuests.filter(function (x) { return x !== n; });
-            delete S.answers[n.name]; delete S.touched[n.name];
-            fillPlus(); refreshArrival();
-          } }));
-          return row;
-        }));
+      const rows = S.companions.map(function (n) {
+        const g = findGuest(n);
+        return ynRow(n, g ? g.type : 'Adult', 'Coming with you', function () {
+          S.companions = S.companions.filter(function (x) { return x !== n; });
+          delete S.touched[n];
+          const orig = findGuest(n); if (orig && orig.rsvp) S.answers[n] = orig.rsvp; else delete S.answers[n];
+          fillPlus(); refreshRsvp();
+        });
+      }).concat(S.newGuests.filter(function (n) { return key(n.name) !== key(S.me); }).map(function (n) {
+        return ynRow(n.name, n.type, 'New to the list', function () {
+          S.newGuests = S.newGuests.filter(function (x) { return x !== n; });
+          delete S.answers[n.name]; delete S.touched[n.name];
+          fillPlus(); refreshRsvp();
+        });
+      }));
+      plusList.replaceChildren.apply(plusList, rows);
     }
     fillPlus();
 
-    const addName = el('input', { type: 'text', placeholder: 'Their name', maxlength: '40', 'aria-label': 'Name of the person you are bringing' });
-    const addType = el('select', { 'aria-label': 'Adult or kid' }, [el('option', { value: 'Adult', text: 'Adult' }), el('option', { value: 'Kid', text: 'Kid' })]);
-    const addMsg = el('p', { class: 'muted small' });
-    const addForm = el('div', { style: 'display:none;margin-top:8px' }, [
-      addName,
-      el('div', { class: 'row', style: 'margin-top:8px' }, [addType, el('button', { class: 'btn-secondary shrink', text: 'Add', onclick: function () {
-        const n = clean(addName.value, 40);
-        addMsg.textContent = '';
-        if (!n) return;
-        if (findGuest(n)) { addMsg.textContent = n + ' is already on the list. Answer for them under "Answering for anyone else?" below.'; return; }
-        if (S.newGuests.some(function (x) { return key(x.name) === key(n); })) { addName.value = ''; return; }
-        S.newGuests.push({ name: n, type: addType.value });
-        S.answers[n] = 'Yes'; S.touched[n] = true;
-        addName.value = ''; addType.value = 'Adult';
-        fillPlus(); refreshArrival();
-      } })]),
-      addMsg
-    ]);
-    const bringBtn = el('button', { class: 'btn-secondary', style: 'width:100%;margin-top:10px', text: "+ I'm bringing someone", onclick: function () {
-      addForm.style.display = ''; addName.focus();
-    } });
+    const picker = companionPicker(function () { fillPlus(); refreshRsvp(); });
+    const bringBtn = el('button', { class: 'btn-secondary', style: 'width:100%;margin-top:10px', text: "+ I'm bringing someone", onclick: function () { picker.open(); } });
 
-    const arrival = el('select', { 'aria-label': 'Arrival time' }, [el('option', { value: '', text: 'Pick a time' })].concat(
-      ARRIVALS.map(function (a) { return el('option', { value: a, text: a }); })));
-    if (S.arrival && ARRIVALS.indexOf(S.arrival) === -1) arrival.appendChild(el('option', { value: S.arrival, text: S.arrival }));
-    arrival.value = S.arrival;
-    arrival.addEventListener('change', function () { S.arrival = arrival.value; });
+    // Arrival time: 3:00 PM (default), 4:00 PM, or another time
+    const isCustom = ARRIVAL_CHOICES.indexOf(S.arrival) === -1;
+    const timeInput = el('input', { type: 'time', class: 'time-input', value: isCustom ? to24h(S.arrival) : '', 'aria-label': 'Another arrival time' });
+    const radios = el('div', { class: 'radios', role: 'radiogroup', 'aria-label': 'Arrival time' });
+    function radio(value, label) {
+      const id = 'arr-' + value.replace(/\W/g, '');
+      const r = el('input', { type: 'radio', name: 'arrival', id: id, value: value });
+      if ((value === 'other' && isCustom) || value === S.arrival) r.checked = true;
+      r.addEventListener('change', function () {
+        if (value === 'other') { timeInput.style.display = ''; timeInput.focus(); S.arrival = to12h(timeInput.value) || ''; }
+        else { timeInput.style.display = 'none'; S.arrival = value; }
+      });
+      return el('label', { class: 'radio', for: id }, [r, el('span', { text: label })]);
+    }
+    ARRIVAL_CHOICES.forEach(function (c) { radios.appendChild(radio(c, c)); });
+    radios.appendChild(radio('other', 'Another time'));
+    timeInput.style.display = isCustom ? '' : 'none';
+    timeInput.addEventListener('input', function () { S.arrival = to12h(timeInput.value); });
 
     arrivalBox = el('div', { class: 'card' }, [
       el('h3', { text: 'When do you think you will get there?' }),
-      el('p', { class: 'muted small', text: 'Plan is to arrive ' + lowerFirst(ev('arrival_time')) + ' and eat ' + lowerFirst(ev('dinner_time')) + '. Later is fine too.' }),
-      arrival
+      el('p', { class: 'muted small', text: 'Dinner is ' + lowerFirst(ev('dinner_time')) + '. Later is fine too.' }),
+      radios,
+      timeInput
     ]);
     nextBtn = el('button', { class: 'btn-primary', text: 'Next: food', onclick: function () {
+      if (anyoneYes() && !S.arrival) { timeInput.focus(); return; }
       if (anyoneYes()) food(); else review();
     } });
 
@@ -302,81 +426,54 @@
         ynRow(S.me, meGuest ? meGuest.type : 'Adult', ''),
         plusList,
         bringBtn,
-        addForm,
+        picker.wrap,
         el('button', { class: 'btn-link', text: 'Not ' + S.me + '? Pick a different name', onclick: function () {
           S.me = ''; localStorage.removeItem(ME_KEY); who();
         } })
       ]),
-      el('div', { class: 'card' }, [
-        el('h3', { text: 'Answering for anyone else?' }),
-        el('p', { class: 'muted small', text: 'Tap Yes or No for anyone in your family. Leave the rest alone.' }),
-        el('details', { class: 'more' }, [el('summary', { text: 'Show everyone on the list' }), othersList])
-      ]),
       arrivalBox,
       el('div', { class: 'nav' }, [nextBtn])
     ], 'entry');
-    refreshArrival();
+    refreshRsvp();
   }
 
-  // Step 2: food picker
+  // Step 2: food picker, a grid of tiles per section
   function food() {
     const nodes = [el('p', { class: 'step', text: 'STEP 2 OF 3' })];
     if (S.notice) { nodes.push(el('div', { class: 'notice warn', text: S.notice })); S.notice = ''; }
 
-    // "Last year you brought..."
+    // "In past years you brought..."
     const first = key(S.me.split(' ')[0]);
     const re = first.length > 1 ? new RegExp('(^|[^a-z])' + first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z]|$)', 'i') : null;
     const past = re ? S.data.menu.filter(function (d) { return re.test(d.brought2024) || re.test(d.brought2025); }).map(function (d) { return d.item; }) : [];
 
-    const cats = [];
-    S.data.menu.forEach(function (d) { if (cats.indexOf(d.category) === -1) cats.push(d.category); });
-    const open = S.data.menu.filter(function (d) { return !d.claimedBy && !d.claimedFor; });
-
+    const picked = Object.keys(S.claims).map(function (k) { return S.claims[k].item; }).concat(S.newDishes.map(function (d) { return d.item; }));
     const intro = el('div', { class: 'card' }, [
       el('h2', { text: 'What would you like to bring?' }),
-      el('p', { class: 'muted', text: 'Tap a dish to claim it. Green ones still need someone. Grey ones are already taken.' })
+      el('p', { class: 'muted small', text: 'Tap to pick. Green still needs someone. Grey is taken.' }),
+      el('div', { class: 'picked' }, [el('strong', { text: "You're bringing: " }), picked.length ? picked.join(', ') : 'nothing yet'])
     ]);
     if (past.length) intro.appendChild(el('div', { class: 'notice', text: 'In past years you brought: ' + past.slice(0, 4).join(', ') + '.' }));
-    if (open.length) {
-      const byCat = cats.map(function (c) {
-        const n = open.filter(function (d) { return d.category === c; }).length;
-        return n ? c + ' (' + n + ')' : null;
-      }).filter(Boolean);
-      intro.appendChild(el('p', { class: 'small', text: 'Still open: ' + byCat.join(', ') + '.' }));
-    }
     nodes.push(intro);
 
-    const list = el('div', { class: 'card' });
-    cats.forEach(function (c) {
+    categories().forEach(function (c) {
       const dishes = S.data.menu.filter(function (d) { return d.category === c; });
-      const openCount = dishes.filter(function (d) { return !d.claimedBy && !d.claimedFor; }).length;
-      list.appendChild(el('div', { class: 'cat' }, [
-        el('h3', null, [c, openCount ? el('span', { class: 'count', text: openCount + ' open' }) : null])
-      ].concat(dishes.map(dishButton))));
-    });
-    S.newDishes.forEach(function (d, i) {
-      list.appendChild(el('div', { class: 'dish mine' }, [
-        el('span', { class: 'box', text: '✓' }),
-        el('span', { class: 'txt' }, [d.item, el('span', { class: 'sub', text: 'New dish, ' + d.category })]),
-        el('button', { class: 'btn-link', text: 'Remove', onclick: function () { S.newDishes.splice(i, 1); food(); } })
+      const openCount = dishes.filter(function (d) { return !ownerOf(d); }).length;
+      const grid = el('div', { class: 'tiles' }, dishes.map(dishTile));
+      S.newDishes.forEach(function (d, i) {
+        if (d.category !== c) return;
+        grid.appendChild(el('div', { class: 'tile mine' }, [
+          el('span', { class: 'tile-name', text: d.item }),
+          el('span', { class: 'tile-sub', text: 'New, you ✓' }),
+          el('button', { class: 'remove-x', text: '×', 'aria-label': 'Remove ' + d.item, onclick: function () { S.newDishes.splice(i, 1); keepScroll(food); } })
+        ]));
+      });
+      nodes.push(el('div', { class: 'card cat-card' }, [
+        el('h3', null, [c, openCount ? el('span', { class: 'count', text: openCount + ' open' }) : el('span', { class: 'count done', text: 'all covered' })]),
+        grid,
+        addInline(c)
       ]));
     });
-    nodes.push(list);
-
-    if (S.newDishes.length < MAX_NEW_DISHES) {
-      const item = el('input', { type: 'text', placeholder: 'Dish name', maxlength: '80' });
-      const cat = el('select', { 'aria-label': 'Category' }, cats.map(function (c) { return el('option', { value: c, text: c }); }));
-      nodes.push(el('div', { class: 'card' }, [
-        el('h3', { text: 'Bringing something else?' }),
-        item,
-        el('div', { class: 'row', style: 'margin-top:8px' }, [cat, el('button', { class: 'btn-secondary shrink', text: 'Add', onclick: function () {
-          const v = clean(item.value, 80);
-          if (!v) return;
-          S.newDishes.push({ category: cat.value, item: v });
-          food();
-        } })])
-      ]));
-    }
 
     nodes.push(el('div', { class: 'nav' }, [
       el('button', { class: 'btn-link', text: 'Back', onclick: rsvp }),
@@ -385,14 +482,33 @@
     render(nodes, 'kitchen');
   }
 
-  function dishButton(d) {
+  function keepScroll(fn) { const y = window.scrollY; fn(); window.scrollTo(0, y); }
+
+  function addInline(cat) {
+    const word = singular(cat);
+    const input = el('input', { type: 'text', placeholder: 'Name of the ' + word, maxlength: '80', 'aria-label': 'New ' + word });
+    const add = function () {
+      const v = clean(input.value, 80);
+      if (!v) { input.focus(); return; }
+      if (S.newDishes.length >= MAX_NEW_DISHES) return;
+      S.newDishes.push({ category: cat, item: v });
+      keepScroll(food);
+    };
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') add(); });
+    const form = el('div', { class: 'row', style: 'display:none;margin-top:8px' }, [input, el('button', { class: 'btn-secondary shrink', text: 'Add', onclick: add })]);
+    const btn = el('button', { class: 'add-item', text: '+ Add ' + article(word), onclick: function () {
+      if (S.newDishes.length >= MAX_NEW_DISHES) { btn.textContent = 'You can add up to ' + MAX_NEW_DISHES + ' new items'; return; }
+      btn.style.display = 'none'; form.style.display = ''; input.focus();
+    } });
+    return el('div', null, [btn, form]);
+  }
+
+  function dishTile(d) {
     const k = dishKey(d.category, d.item);
-    const owner = d.claimedFor || d.claimedBy;
+    const owner = ownerOf(d);
     const mine = !!S.claims[k];
     const taken = owner && !isMine(d);
-    const last = [d.brought2025 && '2025: ' + d.brought2025, d.brought2024 && '2024: ' + d.brought2024].filter(Boolean).join(' · ');
-    const sub = taken ? owner + ' is bringing this' : last;
-    const cls = 'dish ' + (taken ? 'taken' : mine ? 'mine' : 'open');
+    const cls = 'tile ' + (taken ? 'taken' : mine ? 'mine' : 'open');
     return el('button', {
       class: cls,
       'aria-pressed': mine ? 'true' : 'false',
@@ -400,12 +516,11 @@
       onclick: function () {
         if (taken) return;
         if (S.claims[k]) delete S.claims[k]; else S.claims[k] = { category: d.category, item: d.item };
-        const y = window.scrollY; food(); window.scrollTo(0, y);
+        keepScroll(food);
       }
     }, [
-      el('span', { class: 'box', text: mine ? '✓' : '' }),
-      el('span', { class: 'txt' }, [d.item, sub ? el('span', { class: 'sub', text: sub }) : null]),
-      !taken && !mine ? el('span', { class: 'badge', text: 'Still needed' }) : null
+      el('span', { class: 'tile-name', text: d.item }),
+      el('span', { class: 'tile-sub', text: taken ? owner : mine ? 'You ✓' : 'Still needed' })
     ]);
   }
 
@@ -466,8 +581,9 @@
         el('p', { text: coming ? 'See you on ' + ev('date') + '!' : "We'll miss you. Merry Christmas!" }),
         coming && mineGuest.arrival ? el('p', { text: 'Arriving: ' + mineGuest.arrival }) : null,
         dishes.length ? el('p', { text: 'You are bringing: ' + dishes.join(', ') + '.' }) : null,
-        el('p', { class: 'muted small', text: 'You can come back to this page any time to change your answers.' }),
-        el('button', { class: 'btn-secondary', text: 'Change my answers', onclick: function () { loadMyAnswers(); rsvp(); } })
+        el('p', { class: 'muted small', text: 'Come back to this page any time to see what you picked, change it, or add more.' }),
+        el('button', { class: 'btn-secondary wide', text: "See what everyone's bringing", onclick: function () { menuView(done); } }),
+        el('button', { class: 'btn-secondary wide', text: 'Change or add to my answers', onclick: function () { loadMyAnswers(); rsvp(); } })
       ])
     ], 'family');
   }
