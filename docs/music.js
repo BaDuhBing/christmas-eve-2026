@@ -1,13 +1,23 @@
-/* Background music: a medley of public-domain carols, played as a soft music box.
-     Silent Night (Gruber, 1818), Deck the Halls (Welsh, 1700s),
-     We Wish You a Merry Christmas (English, traditional), Jingle Bells (Pierpont, 1857)
+/* Background music.
+   Plays the recorded songs in PLAYLIST in order, then loops. The songs are from the
+   YouTube Audio Library, downloaded by the page owner for reuse.
+   If a song file can't load, the page falls back to a built-in music-box medley of
+   public-domain carols (SONGS below).
 
-   TO CHANGE THE MUSIC: edit SONGS below. Remove a song, reorder them, or add one.
-   Notes are "NOTE:LENGTH" separated by spaces. NOTE is like C4, F#4, Bb3, or R for a rest.
+   TO CHANGE THE MUSIC: put MP3s in the audio/ folder and list them in PLAYLIST, in order.
+
+   Music-box notes are "NOTE:LENGTH" separated by spaces. NOTE is like C4, F#4, Bb3, or R for a rest.
    LENGTH is in eighth notes. A song's melody and bass should add up to the same length.
    tempo = seconds per eighth note. shift = semitones to move the melody (12 = up an octave). */
 (function () {
   'use strict';
+
+  const PLAYLIST = [
+    { title: 'Silent Night', src: 'audio/1-silent-night.mp3' },
+    { title: 'Deck the Halls', src: 'audio/2-deck-the-halls.mp3' },
+    { title: 'Auld Lang Syne', src: 'audio/3-auld-lang-syne.mp3' }
+  ];
+  const VOLUME = 0.7;
 
   const SONGS = [
     {
@@ -126,8 +136,8 @@
     master.gain.setTargetAtTime(muted ? 0 : 1, ac.currentTime, 0.15);
   }
 
-  function start() {
-    if (started) { if (ac.state === 'suspended') ac.resume(); return; }
+  function startBox() {
+    if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     ac = new AC();
@@ -147,11 +157,54 @@
     pump();
   }
 
+  // ---------- Recorded songs ----------
+
+  let audio = null, trackIdx = 0, failures = 0, useBox = false;
+
+  function loadTrack(i) {
+    trackIdx = (i + PLAYLIST.length) % PLAYLIST.length;
+    audio.src = PLAYLIST[trackIdx].src;
+    audio.load();
+  }
+
+  function playIfOn() {
+    if (muted || !audio) return;
+    const p = audio.play();
+    if (p && p.catch) p.catch(function () { /* blocked until the next tap; the mute button retries */ });
+  }
+
+  function startTracks() {
+    audio = new Audio();
+    audio.preload = 'auto';
+    audio.volume = VOLUME;
+    audio.setAttribute('playsinline', '');
+    audio.addEventListener('ended', function () { failures = 0; loadTrack(trackIdx + 1); playIfOn(); });
+    audio.addEventListener('playing', function () { failures = 0; });
+    audio.addEventListener('error', function () {
+      failures++;
+      if (failures >= PLAYLIST.length) { // nothing will load: use the music box instead
+        audio.pause(); audio = null; useBox = true;
+        if (!muted) startBox();
+        return;
+      }
+      loadTrack(trackIdx + 1); playIfOn();
+    });
+    loadTrack(0);
+    playIfOn();
+  }
+
+  function start() {
+    if (started) { if (useBox) startBox(); else playIfOn(); return; }
+    started = true;
+    if (useBox || !window.Audio) { useBox = true; startBox(); } else startTracks();
+  }
+
   function toggle() {
     muted = !muted;
     localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
-    if (!started && !muted) start();
-    setGain();
+    if (!started) { if (!muted) start(); }
+    else if (audio) { if (muted) audio.pause(); else playIfOn(); }
+    else { if (!muted) startBox(); setGain(); }
     paint();
   }
 
@@ -160,15 +213,21 @@
     if (!btn) return;
     btn.textContent = muted ? '♪ Off' : '♪ On';
     btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
-    btn.setAttribute('aria-label', muted ? 'Music is off. Tap to turn on Christmas carols' : 'Music is on. Tap to mute');
+    btn.setAttribute('aria-label', muted ? 'Music is off. Tap to turn on Christmas music' : 'Music is on. Tap to mute');
   }
   if (btn) btn.addEventListener('click', toggle);
   paint();
 
   document.addEventListener('visibilitychange', function () {
+    if (audio) { if (document.hidden) audio.pause(); else playIfOn(); return; }
     if (!ac) return;
     if (document.hidden) ac.suspend(); else if (!muted) ac.resume();
   });
 
-  window.Music = { start: start, toggle: toggle, songs: SONGS.map(function (s) { return s.title; }) };
+  window.Music = {
+    start: start,
+    toggle: toggle,
+    songs: PLAYLIST.map(function (s) { return s.title; }),
+    nowPlaying: function () { return audio ? PLAYLIST[trackIdx].title + (audio.paused ? ' (paused)' : '') : (useBox ? 'music box' : 'not started'); }
+  };
 })();
