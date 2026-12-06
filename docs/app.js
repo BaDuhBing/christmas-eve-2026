@@ -189,7 +189,7 @@
         ]),
         savedGuest ? null : el('p', { class: 'muted', text: "Let us know who's coming and what you'd like to bring. It takes about two minutes." })
       ]),
-      savedGuest ? null : el('button', { class: 'btn-primary', text: 'Tap to start', onclick: function () { startMusic(); who(); } }),
+      savedGuest ? null : el('button', { class: 'btn-primary', text: 'Tap to RSVP', onclick: function () { startMusic(); who(); } }),
       el('button', { class: 'btn-secondary wide', text: "See what everyone's bringing", onclick: function () { startMusic(); menuView(welcome); } }),
       el('div', { class: 'center', style: 'margin-top:12px' }, [fallbackLine()])
     ], 'house');
