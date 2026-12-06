@@ -325,3 +325,11 @@ input[type=time] { font: inherit; padding: 12px; border-radius: 10px; border: 2p
 .menu-list li.open .who-brings { color: var(--green); font-weight: 600; }
 .welcome-back h2 { margin-bottom: 6px; }
 .welcome-back .btn-primary { margin-top: 6px; }
+
+/* Note to the hosts */
+textarea.note {
+  font: inherit; width: 100%; padding: 12px; border-radius: 10px;
+  border: 2px solid var(--line); background: #fff; color: var(--ink); resize: vertical; min-height: 84px;
+}
+textarea.note:focus { outline: none; border-color: var(--red); }
+.note-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; }

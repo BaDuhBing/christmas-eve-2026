@@ -23,6 +23,7 @@
     arrival: '',
     claims: {},         // dishKey -> { category, item }
     newDishes: [],      // [{ category, item }]
+    note: '',           // optional note from the review page
     notice: ''          // message shown on the food screen (conflicts)
   };
 
@@ -127,7 +128,8 @@
         return { name: n, rsvp: S.answers[n], arrival: S.answers[n] === 'Yes' ? S.arrival : '' };
       }),
       claims: Object.keys(S.claims).map(function (k) { return S.claims[k]; }),
-      newDishes: S.newDishes
+      newDishes: S.newDishes,
+      note: clean(S.note, 500)
     };
     // text/plain keeps this a "simple" request, so the browser skips the CORS preflight.
     return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
@@ -266,10 +268,10 @@
     S.me = g ? g.name : name;
     localStorage.setItem(ME_KEY, S.me);
     loadMyAnswers();
-    if (!g) {
-      S.newGuests = [{ name: S.me, type: 'Adult' }];
-      S.answers[S.me] = 'Yes'; S.touched[S.me] = true;
-    }
+    if (!g) S.newGuests = [{ name: S.me, type: 'Adult' }];
+    // Default to "Yes, coming" unless this person already answered.
+    if (S.answers[S.me] !== 'Yes' && S.answers[S.me] !== 'No') S.answers[S.me] = 'Yes';
+    S.touched[S.me] = true;
     rsvp();
   }
 
@@ -524,6 +526,21 @@
     ]);
   }
 
+  // Optional note to the hosts (saved privately in the Sheet)
+  function noteBox() {
+    const area = el('textarea', { class: 'note', rows: '3', maxlength: '500', placeholder: 'Allergies, running late, a question for us...', 'aria-label': 'Note for the hosts' });
+    area.value = S.note;
+    const count = el('span', { class: 'muted small', text: '' });
+    function upd() { S.note = area.value; count.textContent = area.value.length ? (500 - area.value.length) + ' characters left' : ''; }
+    area.addEventListener('input', upd);
+    upd();
+    return el('div', { class: 'card' }, [
+      el('h3', { text: 'Anything we should know? (optional)' }),
+      area,
+      el('div', { class: 'note-foot' }, [el('span', { class: 'muted small', text: 'Only the hosts see this.' }), count])
+    ]);
+  }
+
   // Step 3: review and submit
   function review(errorMsg) {
     const people = Object.keys(S.touched);
@@ -543,8 +560,10 @@
           food();
           return;
         }
+        const sentNote = !!clean(S.note, 500);
+        S.note = '';
         loadMyAnswers();
-        done();
+        done(sentNote);
       }).catch(function () {
         review('That did not go through. Check your connection and try again.');
       });
@@ -562,6 +581,7 @@
           yes.length ? el('li', null, [el('strong', { text: 'Bringing: ' }), dishes.length ? dishes.join(', ') : 'Nothing picked yet']) : null
         ])
       ]),
+      noteBox(),
       el('div', { class: 'nav' }, [
         el('button', { class: 'btn-link', text: 'Back', onclick: function () { if (anyoneYes()) food(); else rsvp(); } }),
         submitBtn
@@ -571,7 +591,7 @@
   }
 
   // Done
-  function done() {
+  function done(sentNote) {
     const mineGuest = findGuest(S.me);
     const coming = mineGuest && mineGuest.rsvp === 'Yes';
     const dishes = S.data.menu.filter(isMine).map(function (d) { return d.item; });
@@ -581,6 +601,7 @@
         el('p', { text: coming ? 'See you on ' + ev('date') + '!' : "We'll miss you. Merry Christmas!" }),
         coming && mineGuest.arrival ? el('p', { text: 'Arriving: ' + mineGuest.arrival }) : null,
         dishes.length ? el('p', { text: 'You are bringing: ' + dishes.join(', ') + '.' }) : null,
+        sentNote === true ? el('p', { text: 'Thanks for your note. We got it.' }) : null,
         el('p', { class: 'muted small', text: 'Come back to this page any time to see what you picked, change it, or add more.' }),
         el('button', { class: 'btn-secondary wide', text: "See what everyone's bringing", onclick: function () { menuView(done); } }),
         el('button', { class: 'btn-secondary wide', text: 'Change or add to my answers', onclick: function () { loadMyAnswers(); rsvp(); } })
