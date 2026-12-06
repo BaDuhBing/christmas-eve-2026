@@ -11,7 +11,8 @@
  *     newGuests:  [{ name: "Sam", type: "Adult" }],
  *     rsvps:      [{ name: "Alex", rsvp: "Yes", arrival: "3:00 PM" }],
  *     claims:     [{ category: "Desserts", item: "Cheesecake" }],   // full list this person wants
- *     newDishes:  [{ category: "Desserts", item: "Tiramisu" }]      // added and claimed
+ *     newDishes:  [{ category: "Desserts", item: "Tiramisu" }],     // added and claimed
+ *     note:       "We'll be a little late"                           // optional, added to Guest notes
  *   }
  *   -> { ok, conflicts: [{ category, item, claimedBy }], state }
  *
@@ -28,7 +29,8 @@ const LIMITS = {
   claims: 40,
   newDishes: 5,
   newGuests: 10,
-  logPayload: 5000
+  logPayload: 5000,
+  note: 500
 };
 
 // ---------- Web entry points ----------
@@ -169,6 +171,15 @@ function submit_(body, raw) {
     const arrival = answer === 'Yes' ? cleanText_(rv.arrival, LIMITS.arrival) : '';
     setText_(gSheet.getRange(sheetRow, g.cols['Arrival time']), arrival);
   });
+
+  // Optional note: added as a new dated line in the sender's "Guest notes" cell (private to the Sheet).
+  const note = cleanText_(body.note, LIMITS.note);
+  if (note && g.cols['Guest notes'] && rowOf[key_(by)]) {
+    const cell = gSheet.getRange(rowOf[key_(by)], g.cols['Guest notes']);
+    const prev = String(cell.getDisplayValue() || '').trim();
+    const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'MMM d');
+    setText_(cell, (prev ? prev + String.fromCharCode(10) : '') + stamp + ': ' + note);
+  }
 
   // 2. Menu: add new dishes, then claim and release.
   const mSheet = ss.getSheetByName(TAB.menu);
