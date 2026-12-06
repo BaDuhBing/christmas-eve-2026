@@ -553,6 +553,8 @@
       submit().then(function (r) {
         if (!r.ok) { review(r.error || 'Something went wrong. Please try again.'); return; }
         S.data = r.state;
+        const sentNote = !!clean(S.note, 500);
+        S.note = ''; // saved with this submit, so don't send it twice
         if (r.conflicts && r.conflicts.length) {
           S.notice = r.conflicts.map(function (c) { return 'Sorry, ' + c.claimedBy + ' just claimed ' + c.item + '.'; }).join(' ') +
             ' Everything else was saved. Pick something else, or go to review to finish.';
@@ -560,8 +562,6 @@
           food();
           return;
         }
-        const sentNote = !!clean(S.note, 500);
-        S.note = '';
         loadMyAnswers();
         done(sentNote);
       }).catch(function () {
